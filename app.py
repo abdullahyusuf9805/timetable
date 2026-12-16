@@ -1,5 +1,6 @@
 import io
 import os
+import zipfile
 import re
 import base64
 from datetime import datetime, timedelta
@@ -10,8 +11,12 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from bs4 import BeautifulSoup
 import streamlit as st
+import streamlit.components.v1 as components
 import time
 from PIL import Image, ImageOps
+
+# --- GitHub Integration ---
+from github import Github
 
 # --- Selenium Imports for University Portal ---
 from selenium import webdriver
@@ -88,7 +93,7 @@ st.markdown(
         -ms-overflow-style: none !important;
         scrollbar-width: none !important;
     }
-
+    
     div.element-container:has(#my-paginator) + div.element-container > div[data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(2) > div > div[data-testid="stVerticalBlock"]::-webkit-scrollbar {
         display: none !important;
     }
@@ -113,7 +118,7 @@ st.markdown(
         max-width: 44px !important;
         padding: 0 !important;
         margin: 0 !important;
-        display: block !important;
+        display: block !important; /* <--- REMOVES FLEXBOX SQUISH */
         text-align: center !important;
         box-shadow: none !important;
         transition: all 0.2s ease !important;
@@ -132,12 +137,12 @@ st.markdown(
         height: 100% !important;
         margin: 0 !important;
         padding: 0 !important;
-        line-height: 42px !important;
+        line-height: 42px !important; /* Centers text vertically exactly inside the 44px box */
         color: #e0e0e0 !important;
         font-size: 14px !important;
         font-weight: 400 !important;
         font-variant-numeric: tabular-nums !important;
-        white-space: nowrap !important;
+        white-space: nowrap !important; /* FORBIDS STACKING */
         word-break: keep-all !important;
         letter-spacing: 0px !important;
     }
@@ -147,7 +152,7 @@ st.markdown(
         border: 2px solid #75d466 !important;
         background-color: #1a2218 !important;
     }
-
+    
     div.element-container:has(#my-paginator) + div.element-container > div[data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(2) button[kind="primary"] p {
         color: #ffffff !important;
         font-weight: 600 !important;
@@ -162,10 +167,10 @@ st.markdown(
         box-shadow: none !important;
         padding: 0 !important;
         display: block !important;
-        line-height: 42px !important; 
+        line-height: 42px !important; /* Perfectly align arrows with the text */
         text-align: center !important;
     }
-
+    
     div.element-container:has(#my-paginator) + div.element-container > div[data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(1) button:hover,
     div.element-container:has(#my-paginator) + div.element-container > div[data-testid="stHorizontalBlock"] > div[data-testid="column"]:nth-child(3) button:hover {
         opacity: 0.7 !important;
@@ -183,8 +188,6 @@ st.title("DYNAMIC TIMETABLE GENERATOR")
 # ==========================================
 if "live_html_data" not in st.session_state:
     st.session_state.live_html_data = None
-if "live_enrolled_html" not in st.session_state:
-    st.session_state.live_enrolled_html = None
 if "waiting_for_captcha" not in st.session_state:
     st.session_state.waiting_for_captcha = False
 if "live_driver" not in st.session_state:
@@ -195,10 +198,15 @@ if "captcha_img_bytes" not in st.session_state:
 # ==========================================
 # 3. GET SYNC TIME FOR UI
 # ==========================================
-html_content = st.session_state.get("live_html_data") or ""
+html_content = ""
+if st.session_state.get("live_html_data"):
+    html_content = st.session_state.live_html_data
+elif os.path.exists("data.html"):
+    with open("data.html", "r", encoding="utf-8") as f:
+        html_content = f.read()
 
 time_match = re.search(r"<!-- SYNC_TIME: (.*?) -->", html_content)
-updated_str = time_match.group(1) if time_match else "No active session data"
+updated_str = time_match.group(1) if time_match else "No data file found"
 
 # Display Last Update on the Main Page
 st.markdown(
@@ -218,7 +226,7 @@ if st.session_state.get("captcha_img_bytes"):
         inverted_img = ImageOps.invert(img)
         rgba_img = inverted_img.convert("RGBA")
         data = rgba_img.getdata()
-
+        
         new_data = []
         for item in data:
             # Turn the new black background transparent
@@ -226,7 +234,7 @@ if st.session_state.get("captcha_img_bytes"):
                 new_data.append((255, 255, 255, 0)) 
             else:
                 new_data.append(item) 
-
+                
         rgba_img.putdata(new_data)
         buffered = io.BytesIO()
         rgba_img.save(buffered, format="PNG") 
@@ -239,7 +247,7 @@ st.markdown(
     f"""
     <style>
         .stCaption {{display: none;}}
-
+        
         /* 4-Color Theme: Black, Dark Gray, Light Gray, White */
         .stApp {{
             background-color: #000000;
@@ -277,7 +285,7 @@ st.markdown(
             margin-top: 20px;
             text-align: center;
         }}
-
+        
         /* UI TIGHTENING CSS (Squish Elements in Card) */
         [data-testid="stSidebar"] [data-testid="stVerticalBlockBorderWrapper"] {{
             padding: 0.2rem 0.8rem 0.2rem 0.8rem !important; 
@@ -286,7 +294,7 @@ st.markdown(
             border: 1px solid #2a2a2a !important;
             margin-bottom: 12px !important;
         }}
-
+        
         /* Pull the button closer to the header text */
         [data-testid="stSidebar"] [data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stMarkdownContainer"] {{
             margin-bottom: -10px !important;
@@ -299,7 +307,7 @@ st.markdown(
             overflow: hidden !important; 
             margin-bottom: 0px !important; 
         }}
-
+        
         /* NUCLEAR CSS: DESTROY TOOLTIPS & TICK BARS */
         [data-testid="stTickBar"], 
         [data-testid="stTickBarMin"], 
@@ -323,7 +331,7 @@ st.markdown(
             box-shadow: none !important;
             outline: none !important;
         }}
-
+        
         div[data-baseweb="slider"][aria-disabled="true"] div[role="slider"] {{
             background-color: #555555 !important;
         }}
@@ -340,7 +348,7 @@ st.markdown(
             background-repeat: no-repeat !important;
             padding-right: 120px !important; 
         }}
-
+        
         [data-testid="stSidebar"] div[data-testid="stTextInput"]:focus-within {{
             border: 1px solid #ff4b4b !important;
             box-shadow: 0 0 0 1px #ff4b4b !important;
@@ -377,7 +385,7 @@ st.markdown(
         [data-testid="stSidebar"] [data-testid="stTextInput"] div[role="button"] {{
             background-color: transparent !important;
         }}
-
+        
         [data-testid="stForm"] {{
             border: none !important;
             padding: 0 !important;
@@ -393,7 +401,7 @@ st.markdown(
             height: 0 !important;
             width: 0 !important;
         }}
-
+        
         [data-testid="stSidebar"] button[kind="primary"] {{
             background-color: #ff4b4b !important; 
             border: none !important;
@@ -436,19 +444,19 @@ st.markdown(
             align-items: center !important;
             margin-top: 10px !important;
         }}
-
+        
         [data-testid="stSpinner"] div[data-testid="stMarkdownContainer"] {{
             margin: 0 !important;
             padding: 0 !important;
             display: flex !important;
             align-items: center !important;
         }}
-
+        
         [data-testid="stSpinner"] p {{
             margin: 0 !important;
             padding: 0 !important;
         }}
-
+        
     </style>
     """,
     unsafe_allow_html=True
@@ -466,16 +474,16 @@ def init_browser_and_get_captcha():
     options.add_argument('--disable-dev-shm-usage')
     options.add_argument('--window-size=1920,1080')
     options.add_argument('user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
-
+    
     options.binary_location = "/usr/bin/chromium"
     service = Service("/usr/bin/chromedriver")
-
+    
     driver = webdriver.Chrome(service=service, options=options)
-
+    
     try:
         driver.get("https://sso.iu.edu.sa")
         time.sleep(2) 
-
+        
         try:
             uni_login_btn = driver.find_element(By.XPATH, "//*[contains(text(), 'الجامعي') or contains(text(), 'Employee')]")
             if uni_login_btn.is_displayed():
@@ -488,13 +496,13 @@ def init_browser_and_get_captcha():
             captcha_img_element = driver.find_element(By.XPATH, "//img[contains(translate(@src, 'CAPTCHA', 'captcha'), 'captcha')]")
         except:
             captcha_img_element = driver.find_element(By.XPATH, "(//form//img)[last()]")
-
+            
         img_bytes = captcha_img_element.screenshot_as_png
-
+        
         st.session_state.live_driver = driver
         st.session_state.captcha_img_bytes = img_bytes
         st.session_state.waiting_for_captcha = True
-
+        
     except Exception as e:
         driver.quit()
         raise Exception(f"Failed to initialize login page. {str(e)}")
@@ -508,32 +516,32 @@ def submit_captcha_and_scrape(username, password, captcha_val):
         user_field = text_inputs[0]
         captcha_input = text_inputs[-1] 
         pass_field = driver.find_element(By.XPATH, "//input[@type='password']")
-
+        
         user_field.clear()
         user_field.send_keys(username)
         pass_field.clear()
         pass_field.send_keys(password)
         captcha_input.clear()
         captcha_input.send_keys(captcha_val)
-
+        
         time.sleep(0.5) 
         captcha_input.send_keys(Keys.RETURN)
-
+        
         try:
             WebDriverWait(driver, 15).until(EC.url_contains("Dashboard"))
         except:
             driver.save_screenshot("error_screenshot.png")
             raise Exception("Login rejected! Please check your Student ID, Password, or CAPTCHA.")
-
+            
         ksa_time = datetime.utcnow() + timedelta(hours=3)
         time_str = ksa_time.strftime("%d/%m/%Y at %I:%M %p")
-
+            
         driver.get("https://cas.iu.edu.sa/cas/eregister")
-
+        
         WebDriverWait(driver, 35).until(
             EC.url_contains("homeIndex.faces")
         )
-
+        
         electronic_reg_menu = WebDriverWait(driver, 25).until(
             EC.presence_of_element_located((By.XPATH, "//a[contains(., 'التسجيل الإلكتروني') or contains(., 'Electronic')]"))
         )
@@ -545,16 +553,16 @@ def submit_captcha_and_scrape(username, password, captcha_val):
         )
         driver.execute_script("arguments[0].click();", enrolled_menu)
         time.sleep(4) 
-
+        
         soup_enrolled = BeautifulSoup(driver.page_source, "html.parser")
-
+        
         enrolled_tbody = None
         for tbody in soup_enrolled.find_all("tbody"):
             first_tr = tbody.find("tr")
             if first_tr and first_tr.has_attr("class") and len(first_tr["class"]) > 0 and first_tr["class"][0] in ["ROW1", "ROW2"]:
                 enrolled_tbody = tbody
                 break
-
+                
         enrolled_ids = []
         if enrolled_tbody:
             for tr in enrolled_tbody.find_all("tr", class_=lambda c: c in ["ROW1", "ROW2"]):
@@ -563,9 +571,9 @@ def submit_captcha_and_scrape(username, password, captcha_val):
                     shuba = cols[3].text.strip()
                     if shuba.isdigit():
                         enrolled_ids.append(shuba)
-
+                        
         enrolled_str = ", ".join(enrolled_ids)
-        raw_enrolled_html = f"<!-- SYNC_TIME: {time_str} -->\n" + (str(enrolled_tbody) if enrolled_tbody else "<tbody></tbody>")
+        raw_enrolled_html = f"<!-- SYNC_TIME: {time_str} -->\n" + str(enrolled_tbody) if enrolled_tbody else f"<!-- SYNC_TIME: {time_str} -->\n<tbody></tbody>"
 
         electronic_reg_menu = driver.find_element(By.XPATH, "//a[contains(., 'التسجيل الإلكتروني') or contains(., 'Electronic')]")
         driver.execute_script("arguments[0].click();", electronic_reg_menu)
@@ -575,25 +583,25 @@ def submit_captcha_and_scrape(username, password, captcha_val):
             EC.presence_of_element_located((By.XPATH, "//a[contains(., 'المقررات المطروحة وفق الخطة') or contains(., 'Course')]"))
         )
         driver.execute_script("arguments[0].click();", course_plan_menu)
-
+        
         time.sleep(5)
-
+        
         soup = BeautifulSoup(driver.page_source, "html.parser")
         target_tbody = None
-
+        
         for tbody in soup.find_all("tbody"):
             first_tr = tbody.find("tr")
             if first_tr and first_tr.has_attr("class"):
                 target_tbody = tbody
                 break
-
+                
         if target_tbody is None:
             driver.save_screenshot("error_screenshot.png")
             raise Exception("Could not find the main timetable <tbody>.")
-
+            
         final_html = f"<!-- SYNC_TIME: {time_str} -->\n<!-- STUDENT_ID: {username} -->\n" + str(target_tbody)
         return final_html, raw_enrolled_html, enrolled_str
-
+        
     finally:
         driver.quit()
         st.session_state.live_driver = None
@@ -678,18 +686,26 @@ def parse_html_to_dataframe(html_content):
 
     return pd.DataFrame(extracted_rows)
 
+def push_to_github(repo, file_path, content, commit_message):
+    try:
+        contents = repo.get_contents(file_path)
+        repo.update_file(contents.path, commit_message, content, contents.sha)
+    except Exception:
+        repo.create_file(file_path, commit_message, content)
+
+
 # ==========================================
 # 5. SIDEBAR - FETCH PORTAL DATA (CONTAINER)
 # ==========================================
 with st.sidebar.container(border=True):
     st.markdown("### 🌐 Sync Data From Portal")
-
+    
     # --- PHASE 1: Fetch Captcha Session ---
     if not st.session_state.waiting_for_captcha:
         if st.button("Login And Scrap Data from Portal", use_container_width=True):
             if os.path.exists("error_screenshot.png"):
                 os.remove("error_screenshot.png")
-
+                
             with st.spinner("Connecting to sso.iu.edu.sa"):
                 try:
                     init_browser_and_get_captcha()
@@ -707,22 +723,22 @@ with st.sidebar.container(border=True):
                 inverted_img = ImageOps.invert(img)
                 rgba_img = inverted_img.convert("RGBA")
                 data = rgba_img.getdata()
-
+                
                 new_data = []
                 for item in data:
                     if item[0] < 50 and item[1] < 50 and item[2] < 50:
                         new_data.append((255, 255, 255, 0)) 
                     else:
                         new_data.append(item) 
-
+                        
                 rgba_img.putdata(new_data)
                 buffered = io.BytesIO()
                 rgba_img.save(buffered, format="PNG") 
                 captcha_b64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
-
+                
             except Exception as e:
                 captcha_b64 = base64.b64encode(st.session_state.captcha_img_bytes).decode("utf-8")
-
+                
             st.markdown(
                 f"""
                 <style>
@@ -743,7 +759,7 @@ with st.sidebar.container(border=True):
             portal_pass = st.text_input("Pass", type="password", placeholder="Enter Password", label_visibility="collapsed")
             user_captcha = st.text_input("CAPTCHA", placeholder="Enter Captcha Code", max_chars=5, label_visibility="collapsed")
             submit_form = st.form_submit_button("Continue", type="primary", use_container_width=True)
-
+            
         if submit_form:
             if not portal_user or not portal_pass:
                 st.error("Please enter your Student ID and Password.")
@@ -754,25 +770,40 @@ with st.sidebar.container(border=True):
                     try:
                         st.session_state.portal_user = portal_user
                         st.session_state.portal_pass = portal_pass
-
+                        
                         raw_live_html, raw_enrolled_html, auto_enrolled = submit_captcha_and_scrape(
                             st.session_state.portal_user, 
                             st.session_state.portal_pass, 
                             user_captcha
                         )
-                        
-                        # Save scraped data strictly to session state
                         st.session_state.live_html_data = raw_live_html
-                        st.session_state.live_enrolled_html = f"<!-- STUDENT_ID: {st.session_state.portal_user} -->\n" + raw_enrolled_html
                         st.session_state.auto_enrolled = auto_enrolled
-
-                        st.success("✅ Synced and saved to current session!")
-
+                        
+                        with open("data.html", "w", encoding="utf-8") as f:
+                            f.write(f"<!-- STUDENT_ID: {st.session_state.portal_user} -->\n")
+                            f.write(raw_live_html)
+                            
+                        with open("enrolled.html", "w", encoding="utf-8") as f:
+                            f.write(f"<!-- STUDENT_ID: {st.session_state.portal_user} -->\n")
+                            f.write(raw_enrolled_html)
+                            
+                        if "GITHUB_TOKEN" in st.secrets and "GITHUB_REPO" in st.secrets:
+                            try:
+                                g = Github(st.secrets["GITHUB_TOKEN"])
+                                repo = g.get_repo(st.secrets["GITHUB_REPO"])
+                                push_to_github(repo, "data.html", raw_live_html, "Bot synced timetable <tbody>")
+                                push_to_github(repo, "enrolled.html", raw_enrolled_html, "Bot synced enrolled classes <tbody>")
+                                st.success("✅ Synced and pushed both files to GitHub!")
+                            except Exception as github_e:
+                                st.warning(f"Saved locally, but GitHub push failed: {github_e}")
+                        else:
+                            st.success("✅ Saved locally (GitHub secrets not configured).")
+                        
                         if os.path.exists("error_screenshot.png"):
                             os.remove("error_screenshot.png")
-
+                            
                         st.rerun() 
-
+                            
                     except Exception as e:
                         st.error(f"Sync failed: {e}")
                         if st.session_state.live_driver:
@@ -786,15 +817,20 @@ with st.sidebar.container(border=True):
 # 6. READ SCRAPED DATA (CRITICAL)
 # ==========================================
 raw_df = pd.DataFrame() 
-if st.session_state.get("live_html_data"):
+if st.session_state.live_html_data:
     raw_df = parse_html_to_dataframe(st.session_state.live_html_data)
+elif os.path.exists("data.html"):
+    with open("data.html", "r", encoding="utf-8") as f:
+        file_html_content = f.read()
+        if file_html_content.strip():
+            raw_df = parse_html_to_dataframe(file_html_content)
 
 # Safety kill switch
 if raw_df is None or raw_df.empty:
     if st.session_state.waiting_for_captcha:
         pass # Let the user fill out the form
     else:
-        st.error("⚠️ No schedule data found in session. Please login to fetch fresh data.")
+        st.error("⚠️ No schedule data found. Please login to fetch fresh data.")
         if os.path.exists("error_screenshot.png"):
             st.image("error_screenshot.png", caption="Bot's view during the last failed attempt:")
     st.stop()
@@ -806,32 +842,37 @@ if raw_df is None or raw_df.empty:
 with st.sidebar.container(border=True):
     st.markdown("### 📥 Export Raw Data")
     try:
-        # 1. Extract and format the exact sync time & ID from session state
+        import re
+        import os
+        import pandas as pd
+        
+        # 1. Extract and format the exact sync time & ID from data.html
         formatted_time = "UnknownTime"
         extracted_id = "UnknownID"
-
-        if st.session_state.get("live_html_data"):
-            content = st.session_state.live_html_data[:500] 
-
-            # Get Time
-            match_time = re.search(r'<!-- SYNC_TIME:\s*(.*?)\s*-->', content)
-            if match_time:
-                raw_time_str = match_time.group(1)
-                parsed_time = pd.to_datetime(raw_time_str) 
-                formatted_time = parsed_time.strftime("%d%m%y%H%M")
-
-            # Get Student ID
-            match_id = re.search(r'<!-- STUDENT_ID:\s*(.*?)\s*-->', content)
-            if match_id:
-                extracted_id = match_id.group(1).strip()
-
+        
+        if os.path.exists("data.html"):
+            with open("data.html", "r", encoding="utf-8") as f:
+                content = f.read(500) # Increased size to catch both comments
+                
+                # Get Time
+                match_time = re.search(r'<!-- SYNC_TIME:\s*(.*?)\s*-->', content)
+                if match_time:
+                    raw_time_str = match_time.group(1)
+                    parsed_time = pd.to_datetime(raw_time_str) 
+                    formatted_time = parsed_time.strftime("%d%m%y%H%M")
+                    
+                # Get Student ID
+                match_id = re.search(r'<!-- STUDENT_ID:\s*(.*?)\s*-->', content)
+                if match_id:
+                    extracted_id = match_id.group(1).strip()
+        
         # 2. Build the exact filename requested
         excel_filename = f"MATROOHAT ({extracted_id}) {formatted_time}.xlsx"
-
+        
         raw_excel_buffer = io.BytesIO()
         with pd.ExcelWriter(raw_excel_buffer, engine='openpyxl') as writer:
             raw_df.to_excel(writer, index=False, sheet_name="Scraped_Data")
-
+        
         st.download_button(
             label="Download All Scraped Data (Excel)",
             data=raw_excel_buffer.getvalue(),
@@ -852,7 +893,7 @@ def parse_schedule_blocks(df_input):
         venue_str = str(row["VENUE"]).strip()
         if venue_str == "nan" or not venue_str:
             continue
-
+    
         blocks = [b.strip() for b in venue_str.split(",")]
         for block in blocks:
             if "-" in block:
@@ -880,90 +921,291 @@ if parsed_df.empty:
 # ===============================================Filters===================================================================
 # =========================================================================================================================
 # =========================================================================================================================
-
 # ==========================================
-# 9. PURE NATIVE STREAMLIT FILTERS (Tight UI)
+# 9. PURE NATIVE STREAMLIT FILTERS (Checkboxes + Global Included/Excepted Hours)
 # ==========================================
 for exp_key in ["exp_day", "exp_avail", "exp_halls", "exp_teachers"]:
     if exp_key not in st.session_state:
         st.session_state[exp_key] = False
 
+# Initialize preset checkboxes, global slot overrides, and per-day filter states once
+for preset_key in [
+    "preset_all",
+    "preset_morning",
+    "preset_evening",
+    "preset_except_mon",
+    "preset_only_mon",
+]:
+    if preset_key not in st.session_state:
+        st.session_state[preset_key] = False
+
+if "global_included" not in st.session_state:
+    st.session_state["global_included"] = ""
+if "global_exceptions" not in st.session_state:
+    st.session_state["global_exceptions"] = ""
+
+for d_init in range(1, 6):
+    if f"chk_{d_init}" not in st.session_state:
+        st.session_state[f"chk_{d_init}"] = True
+    if f"slide_{d_init}" not in st.session_state:
+        st.session_state[f"slide_{d_init}"] = (8, 12)
+
+if "prev_slide_2" not in st.session_state:
+    st.session_state["prev_slide_2"] = (8, 12)
+
+
+def parse_day_hour_slots(slot_str):
+    """
+    Parses global Day-Hour inputs into a set of (day, hour) tuples.
+    Supports formats like: '2-10', '2-10, 1-11', '2- 08', '2-8&9', '2-10 & 3-11', '2-10:00', and Arabic numerals.
+    """
+    if not slot_str or not str(slot_str).strip():
+        return set()
+
+    arabic_to_western = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    cleaned = str(slot_str).translate(arabic_to_western)
+    cleaned = cleaned.replace("–", "-").replace("—", "-")
+    # Strip minute parts (e.g., 2-10:00 -> 2-10)
+    cleaned = re.sub(r":\d+", "", cleaned)
+
+    slots = set()
+    pattern = r"(\d+)\s*-\s*(\d+(?:\s*&\s*\d+(?!\s*-))*)"
+    for day_str, hours_group in re.findall(pattern, cleaned):
+        day_num = int(day_str)
+        for hour_str in re.findall(r"\d+", hours_group):
+            slots.add((day_num, int(hour_str)))
+    return slots
+
+
+def _active_base_range():
+    if st.session_state.get("preset_all"):
+        return (8, 17)
+    if st.session_state.get("preset_morning"):
+        return (8, 12)
+    if st.session_state.get("preset_evening"):
+        return (13, 17)
+    prev = st.session_state.get("prev_slide_2", (8, 12))
+    return prev if prev != (8, 9) else (8, 12)
+
+
+def on_range_preset_change(selected_key):
+    range_map = {
+        "preset_all": (8, 17),
+        "preset_morning": (8, 12),
+        "preset_evening": (13, 17),
+    }
+    if not st.session_state[selected_key]:
+        return
+
+    for k in range_map:
+        if k != selected_key:
+            st.session_state[k] = False
+
+    target_range = range_map[selected_key]
+    st.session_state["prev_slide_2"] = target_range
+
+    for d in range(1, 6):
+        st.session_state[f"chk_{d}"] = True
+        if d == 2 and st.session_state.get("preset_only_mon"):
+            st.session_state["slide_2"] = (8, 9)
+        elif d == 2 and st.session_state.get("preset_except_mon"):
+            st.session_state["slide_2"] = (
+                max(11, target_range[0]),
+                max(11, target_range[1]),
+            )
+        else:
+            st.session_state[f"slide_{d}"] = target_range
+
+
+def on_except_mon_change():
+    if st.session_state["preset_except_mon"]:
+        was_only_mon = st.session_state.get("preset_only_mon", False)
+        st.session_state["preset_only_mon"] = False
+        st.session_state["chk_2"] = True
+
+        cur_2 = st.session_state.get("slide_2", (8, 12))
+        if not was_only_mon and cur_2 != (8, 9):
+            st.session_state["prev_slide_2"] = cur_2
+
+        base_start, base_end = _active_base_range()
+        st.session_state["slide_2"] = (max(11, base_start), max(11, base_end))
+    else:
+        st.session_state["slide_2"] = _active_base_range()
+
+
+def on_only_mon_change():
+    if st.session_state["preset_only_mon"]:
+        was_except_mon = st.session_state.get("preset_except_mon", False)
+        st.session_state["preset_except_mon"] = False
+        st.session_state["chk_2"] = True
+
+        cur_2 = st.session_state.get("slide_2", (8, 12))
+        if not was_except_mon and cur_2 != (8, 9):
+            st.session_state["prev_slide_2"] = cur_2
+
+        st.session_state["slide_2"] = (8, 9)
+    else:
+        st.session_state["slide_2"] = _active_base_range()
+
+
+def on_manual_day_change(day_num):
+    if not st.session_state[f"chk_{day_num}"]:
+        st.session_state["preset_all"] = False
+        st.session_state["preset_morning"] = False
+        st.session_state["preset_evening"] = False
+        if day_num == 2:
+            st.session_state["preset_except_mon"] = False
+            st.session_state["preset_only_mon"] = False
+        return
+
+    if day_num == 2:
+        cur_2 = st.session_state["slide_2"]
+        if cur_2 != (8, 9):
+            st.session_state["preset_only_mon"] = False
+        if cur_2[0] < 11:
+            st.session_state["preset_except_mon"] = False
+
+        if not st.session_state["preset_only_mon"] and not st.session_state["preset_except_mon"]:
+            st.session_state["prev_slide_2"] = cur_2
+        elif st.session_state["preset_except_mon"]:
+            prev_start = st.session_state.get("prev_slide_2", (8, 12))[0]
+            st.session_state["prev_slide_2"] = (prev_start, cur_2[1])
+
+    for k, expected in [
+        ("preset_all", (8, 17)),
+        ("preset_morning", (8, 12)),
+        ("preset_evening", (13, 17)),
+    ]:
+        if st.session_state[k]:
+            matches_all = True
+            for d in range(1, 6):
+                if not st.session_state[f"chk_{d}"]:
+                    matches_all = False
+                    break
+                if d == 2 and st.session_state["preset_only_mon"]:
+                    expected_d = (8, 9)
+                elif d == 2 and st.session_state["preset_except_mon"]:
+                    expected_d = (max(11, expected[0]), max(11, expected[1]))
+                else:
+                    expected_d = expected
+                if st.session_state[f"slide_{d}"] != expected_d:
+                    matches_all = False
+                    break
+            if not matches_all:
+                st.session_state[k] = False
+
+
 with st.sidebar.expander("⚙️ Filter By Day & Time", expanded=st.session_state["exp_day"]):
+    # --- Instant Preset Checkboxes ---
+    with st.container(border=True):
+        st.checkbox(
+            "All Schedule",
+            key="preset_all",
+            on_change=on_range_preset_change,
+            args=("preset_all",),
+        )
+        st.checkbox(
+            "Morning Schedule",
+            key="preset_morning",
+            on_change=on_range_preset_change,
+            args=("preset_morning",),
+        )
+        st.checkbox(
+            "Evening Schedule",
+            key="preset_evening",
+            on_change=on_range_preset_change,
+            args=("preset_evening",),
+        )
+        st.checkbox(
+            "Monday Until 9:50 AM",
+            key="preset_only_mon",
+            on_change=on_only_mon_change,
+        )
+        st.checkbox(
+            "Monday from 11AM",
+            key="preset_except_mon",
+            on_change=on_except_mon_change,
+        )
+
+    # --- Global Included & Excepted Hours ---
+    with st.container(border=True):
+        st.markdown(
+            "<div style='font-size: 13px; color: #cccccc; padding-bottom: 12px;'>Included Hours</div>",
+            unsafe_allow_html=True,
+        )
+        global_included_str = st.text_input(
+            "Global Included Hours",
+            placeholder="e.g. 2-13, 3-14",
+            key="global_included",
+            label_visibility="collapsed",
+        )
+
+        st.markdown(
+            "<div style='font-size: 13px; color: #cccccc; padding-top: 8px; padding-bottom: 12px;'>Excepted Hours</div>",
+            unsafe_allow_html=True,
+        )
+        global_exception_str = st.text_input(
+            "Global Exceptions",
+            placeholder="e.g. 2-10, 1-11",
+            key="global_exceptions",
+            label_visibility="collapsed",
+        )
+
     days_config = {
-        1: ("1 Sunday", True),
-        2: ("2 Monday", True),
-        3: ("3 Tuesday", True),
-        4: ("4 Wednesday", True),
-        5: ("5 Thursday", True),
+        1: "1 Sunday",
+        2: "2 Monday",
+        3: "3 Tuesday",
+        4: "4 Wednesday",
+        5: "5 Thursday",
     }
 
     day_filters = {}
-    day_exceptions = {}
 
-    for day_num, (label, default_val) in days_config.items():
+    for day_num, label in days_config.items():
         with st.container(border=True):
-            is_on = st.checkbox(label, value=default_val, key=f"chk_{day_num}")
+            is_on = st.checkbox(
+                label,
+                key=f"chk_{day_num}",
+                on_change=on_manual_day_change,
+                args=(day_num,),
+            )
 
-            if is_on:
-                time_range = st.slider(
-                    "Hours", 8, 17, (8, 12), 
-                    format="%02d",
-                    key=f"slide_{day_num}", 
-                    label_visibility="collapsed"
-                )
+            time_range = st.slider(
+                "Hours",
+                8,
+                17,
+                format="%02d",
+                key=f"slide_{day_num}",
+                label_visibility="collapsed",
+                disabled=not is_on,
+                on_change=on_manual_day_change,
+                args=(day_num,),
+            )
 
-                ex_list = []
-                exception_str = st.text_input(
-                    "Exceptions", 
-                    value="",
-                    placeholder="Enter Excepted Hours", 
-                    key=f"txt_{day_num}", 
-                    label_visibility="collapsed"
-                )
+            day_filters[day_num] = {"range": time_range} if is_on else None
 
-                if exception_str.strip():
-                    try:
-                        ex_list = [int(x.strip()) for x in exception_str.split(",") if x.strip().isdigit()]
-                    except ValueError:
-                        pass
+included_slots = parse_day_hour_slots(global_included_str)
+excepted_slots = parse_day_hour_slots(global_exception_str)
 
-                day_filters[day_num] = {"range": time_range}
-                day_exceptions[day_num] = ex_list
-
-            else:
-                st.slider(
-                    "Hours", 8, 17, (8, 12), 
-                    format="%02d",
-                    disabled=True, 
-                    key=f"slide_dis_{day_num}", 
-                    label_visibility="collapsed"
-                )
-
-                st.text_input(
-                    "Exceptions", 
-                    value="",
-                    placeholder="Enter Excepted Hours", 
-                    key=f"txt_dis_{day_num}", 
-                    label_visibility="collapsed",
-                    disabled=True
-                )
-
-                day_filters[day_num] = None
-                day_exceptions[day_num] = []
 
 def is_valid_time(row):
-    day, start = row["day"], row["start_time"]
+    day = int(row["day"])
+    start = int(row["start_time"])
+    if (day, start) in excepted_slots:
+        return False
+    if (day, start) in included_slots:
+        return True
     config = day_filters.get(day)
-    if config is not None:
-        r_start, r_end = config["range"]
-        if r_start <= start <= r_end:
-            if start not in day_exceptions.get(day, []):
-                return True
-    return False
+    if config is None:
+        return False
+    r_start, r_end = config["range"]
+    return r_start <= start <= r_end
 
-parsed_df["is_valid"] = parsed_df.apply(is_valid_time, axis=1)
-invalid_ids = parsed_df[parsed_df["is_valid"] == False]["ID"].unique()
-valid_blocks_df = parsed_df[~parsed_df["ID"].isin(invalid_ids)]
+
+is_valid_mask = parsed_df.apply(is_valid_time, axis=1)
+invalid_ids = parsed_df.loc[~is_valid_mask, "ID"].unique()
+valid_blocks_df = parsed_df[~parsed_df["ID"].isin(invalid_ids)].copy()
+
 
 # ==========================================
 # 9B. ENROLLMENT & AVAILABILITY OVERRIDES
@@ -972,20 +1214,21 @@ with st.sidebar.expander("⚙️ Filter By Availability", expanded=st.session_st
     enrolled_ids_str = st.session_state.get("auto_enrolled", "")
     enrolled_ids = [s.strip() for s in enrolled_ids_str.split(",") if s.strip()]
 
-    if not enrolled_ids and st.session_state.get("live_enrolled_html"):
-        soup_enc = BeautifulSoup(st.session_state.live_enrolled_html, "html.parser")
-        for tr in soup_enc.find_all("tr", class_=lambda c: c in ["ROW1", "ROW2"]):
-            cols = tr.find_all("td")
-            if len(cols) >= 4:
-                sh = cols[3].text.strip()
-                if sh.isdigit():
-                    enrolled_ids.append(sh)
+    if not enrolled_ids and os.path.exists("enrolled.html"):
+        with open("enrolled.html", "r", encoding="utf-8") as f:
+            soup_enc = BeautifulSoup(f.read(), "html.parser")
+            for tr in soup_enc.find_all("tr", class_=lambda c: c in ["ROW1", "ROW2"]):
+                cols = tr.find_all("td")
+                if len(cols) >= 4:
+                    sh = cols[3].text.strip()
+                    if sh.isdigit():
+                        enrolled_ids.append(sh)
 
     if "STATUS" in raw_df.columns:
         show_opened = st.checkbox("Opened", value=True)
         show_enrolled = st.checkbox("Enrolled", value=True)
         show_closed = st.checkbox("Closed", value=False)
-
+        
         closed_mask = valid_blocks_df["STATUS"].astype(str).str.contains("مغلقة", na=False)
         is_enrolled_mask = valid_blocks_df["ID"].astype(str).isin(enrolled_ids) if enrolled_ids else pd.Series(False, index=valid_blocks_df.index)
 
@@ -1056,7 +1299,7 @@ if required_shubas:
 with st.sidebar.expander("⚙️ Filter By teachers", expanded=st.session_state["exp_teachers"]):
     all_subjects = [str(c) for c in raw_df["CODE"].dropna().drop_duplicates().astype(str)]
     subject_rules = {}
-
+    
     if not all_subjects:
         st.markdown("<p style='color: #888888; font-size: 14px;'>No subjects available to filter.</p>", unsafe_allow_html=True)
 
@@ -1066,7 +1309,7 @@ with st.sidebar.expander("⚙️ Filter By teachers", expanded=st.session_state[
 
         with st.container(border=True):
             st.markdown(f"<div dir='rtl' style='font-size: 14px; font-weight: bold; margin-bottom: 4px; color: #ffffff; text-align: right;'>📚 {subj_name}</div>", unsafe_allow_html=True)
-
+            
             teachers_for_subj = sorted(
                 raw_df[raw_df["CODE"].astype(str) == subj]["TEACHER"].astype(str).unique()
             )
@@ -1098,6 +1341,81 @@ for subj, rules in subject_rules.items():
             )
         ]
 
+# ==========================================
+# 11B. SIDEBAR - COPY TEACHERS LIST
+# ==========================================
+with st.sidebar.expander("📋 Copy Teachers List", expanded=False):
+    st.markdown(
+        """
+        <style>
+            [data-testid="stSidebar"] [data-testid="stCode"] pre,
+            [data-testid="stSidebar"] [data-testid="stCode"] code {
+                direction: rtl !important;
+                text-align: right !important;
+                font-family: 'Tajawal', sans-serif !important;
+                white-space: pre-wrap !important;
+                font-size: 13px !important;
+                line-height: 1.7 !important;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    use_filtered_teachers = st.checkbox(
+        "Apply current filters", value=False, key="copy_teachers_filtered"
+    )
+    source_df = valid_blocks_df if use_filtered_teachers else raw_df
+
+    subject_name_map = {}
+    for subj in all_subjects:
+        row_match = raw_df[raw_df["CODE"].astype(str) == subj]
+        subject_name_map[subj] = (
+            row_match["NAME"].iloc[0] if not row_match.empty else subj
+        )
+
+    copy_scope = st.selectbox(
+        "Subject",
+        options=["All Subjects"] + all_subjects,
+        format_func=lambda x: "All Subjects" if x == "All Subjects" else subject_name_map.get(x, x),
+        key="copy_teachers_scope",
+        label_visibility="collapsed",
+    )
+
+    selected_subjects = all_subjects if copy_scope == "All Subjects" else [copy_scope]
+    blocks_text = []
+
+    for subj in selected_subjects:
+        subj_name = subject_name_map.get(subj, subj)
+        subj_rows = source_df[source_df["CODE"].astype(str) == subj]
+
+        teachers_set = set()
+        has_tbd = False
+
+        for raw_t in subj_rows["TEACHER"].fillna("").astype(str):
+            t = raw_t.strip()
+            if not t or t.upper() == "TBD" or "لم يحدد" in t:
+                has_tbd = True
+            else:
+                teachers_set.add(t)
+
+        teachers = sorted(teachers_set)
+        lines = [f"الأساتذة المحددون لمادة {subj_name}:"]
+
+        if teachers:
+            for idx, teacher_name in enumerate(teachers, start=1):
+                lines.append(f"{idx}- {teacher_name}")
+            if has_tbd:
+                lines.append("ودكاترة لم يتم تحديدهم من قبل الكلية")
+        elif has_tbd:
+            lines.append("لم يتم تحديد الأساتذة من قبل الكلية بعد")
+        else:
+            lines.append("لا توجد شعب مطابقة للفلاتر الحالية")
+
+        blocks_text.append("\n".join(lines))
+
+    final_teachers_text = "\n\n".join(blocks_text)
+    st.code(final_teachers_text, language=None)
 
 
 # ==========================================
@@ -1198,7 +1516,7 @@ def fix_arabic(text):
 
 def draw_schedule_image(schedule):
     import matplotlib.font_manager as fm
-
+    
     # Setup figure with dark background
     fig, ax = plt.subplots(figsize=(12, 7), facecolor='#000000')
     ax.set_facecolor('#000000')
@@ -1222,7 +1540,7 @@ def draw_schedule_image(schedule):
     num_rows = len(sorted_hours)
     cell_text = [["" for _ in range(6)] for _ in range(num_rows)]
     cell_details = [["" for _ in range(6)] for _ in range(num_rows)]
-
+    
     # Map day numbers to column index (Sunday=1 -> col 1, Monday=2 -> col 2, etc.)
     col_map = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
 
@@ -1234,7 +1552,7 @@ def draw_schedule_image(schedule):
         sec_id = section['id']
         raw_hall = str(section.get('hall', '')).replace("ش", "").replace("SHR", "").strip()
         hall_str = f" - قــ {raw_hall}" if raw_hall else ""
-
+        
         main_label = fix_arabic(code_val)
         sub_label = fix_arabic(f"(شـ {sec_id}{hall_str})")
 
@@ -1263,7 +1581,7 @@ def draw_schedule_image(schedule):
     for (row, col), cell in table.get_celld().items():
         cell.set_edgecolor("#333333")
         cell.set_linewidth(1.0)
-
+        
         if row == 0:
             # Header Row (Dark Gray)
             cell.set_facecolor("#212121")
@@ -1276,7 +1594,7 @@ def draw_schedule_image(schedule):
         else:
             r_idx = row - 1
             hour_val = sorted_hours[r_idx]
-
+            
             if col == 0:
                 # Time Column (Dark Gray)
                 cell.set_facecolor("#212121")
@@ -1289,7 +1607,7 @@ def draw_schedule_image(schedule):
             else:
                 day_num = 6 - col  # Maps back columns to days (Sunday=1 to Thursday=5)
                 has_content = cell_text[r_idx][col] != ""
-
+                
                 if has_content:
                     # Active Class Cell (Solid Black)
                     cell.set_facecolor("#000000")
@@ -1347,7 +1665,7 @@ else:
 
     total_count = len(schedules)
     options_list = [f"Schedule {i+1:03d} of {total_count}" for i in range(total_count)]
-
+    
     selected_option = st.selectbox(
         "Select Schedule",
         options=options_list,
@@ -1355,7 +1673,7 @@ else:
         label_visibility="collapsed",
         key="sched_selectbox"
     )
-
+    
     new_idx = options_list.index(selected_option)
     if new_idx != st.session_state.sched_idx:
         st.session_state.sched_idx = new_idx
@@ -1368,7 +1686,7 @@ else:
 
 # --- 1. VISUAL VIEW SUBHEADING & TABLE ---
     st.subheader("A. Visual View")
-
+    
     active_hours = set()
     for section in active_sched:
         for b in section["blocks"]:
@@ -1376,7 +1694,7 @@ else:
 
     # Table background set to black, grid lines set to subtle dark gray (#333333)
     html_grid = "<table dir='rtl' style='width:100%; text-align:center; border-collapse: collapse; font-family: \"Tajawal\", sans-serif; background-color: #000000; color: #ffffff; border: 1px solid #333333;'>"
-
+    
     # First row (Header) is dark gray (#212121) with white text and dark gray borders
     html_grid += "<tr style='background-color: #212121; color: #ffffff;'>"
     html_grid += "<th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الوقت</th><th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الأحد</th><th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الاثنين</th><th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الثلاثاء</th><th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الأربعاء</th><th style='border: 1px solid #333333; padding: 8px; color: #ffffff;'>الخميس</th></tr>"
@@ -1387,7 +1705,7 @@ else:
 
     for hour in sorted_active_hours:
         html_grid += "<tr style='background-color: #000000; border: 1px solid #333333;'>"
-
+        
         # First column (Time column) is dark gray (#212121) with white text
         html_grid += f"<td style='background-color: #212121; color: #ffffff; border: 1px solid #333333; padding: 8px;'><b>{hour}:00</b></td>"
 
@@ -1402,14 +1720,14 @@ else:
                         code_val = section.get('code', '')
                         sec_id = section.get('id', '')
                         raw_hall = str(section.get('hall', '')).replace("ش", "").replace("SHR", "").strip()
-
+                        
                         details_display = f"<br><small style='color: #ffffff;'>(شـ {sec_id} - قــ {raw_hall})</small>" if raw_hall else f"<br><small style='color: #ffffff;'>(شـ {sec_id})</small>"
                         row_cells[c_idx - 1] = f"<b style='color: #ffffff;'>{code_val}</b>{details_display}"
                         row_cell_meta[c_idx - 1] = {"day": b["day"], "hour": hour}
 
         for idx, c in enumerate(row_cells):
             day_num = idx + 1 # 1: Sunday, 2: Monday, etc.
-
+            
             # Special slot for Monday (2) at 10 AM (10) set to exact hex #220306
             if not c and day_num == 2 and hour == 10:
                 cell_bg = "#220306"
@@ -1435,7 +1753,7 @@ else:
 
     html_grid += "</table>"
     st.markdown(html_grid, unsafe_allow_html=True)
-
+    
     # --- 2. EXCEL VIEW SUBHEADING & TABLE ---
     st.subheader("B. Excel View")
 
@@ -1506,3 +1824,7 @@ else:
     """
 
     st.markdown(excel_table_html, unsafe_allow_html=True)
+
+# =============================================================================================================================
+# =============================================================================================================================    
+# =============================================================================================================================    
